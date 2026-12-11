@@ -5,7 +5,6 @@ import com.food.mall.traceability.domain.model.TraceModel;
 
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.List;
 
 public class TraceModelTestBuilder {
