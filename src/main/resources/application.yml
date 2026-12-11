@@ -2,26 +2,17 @@ spring:
   application:
     name: food_mall_traceability
 
-  datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/food_mall_traceability}
-    username: ${DB_USERNAME:food_mall_user}
-    password: ${DB_PASSWORD:food_mall_password}
-    driver-class-name: org.postgresql.Driver
-
-  jpa:
-    hibernate:
-      ddl-auto: update
-    show-sql: true
-    open-in-view: false
-    properties:
-      hibernate:
-        format_sql: true
-
 server:
-  port: ${SERVER_PORT:8083}
+  port: ${SERVER_PORT:8084}
 
 springdoc:
   api-docs:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+
+aws:
+  region: ${AWS_REGION:us-east-2}
+  profile: ${AWS_PROFILE}
+  dynamodb:
+    traces-table: ${AWS_DYNAMODB_TRACES_TABLE:food_mall_traces}
