@@ -1,0 +1,221 @@
+package com.food.mall.traceability.infrastructure.input.rest;
+
+import com.food.mall.traceability.application.dto.builder.request.TraceRequestDtoTestBuilder;
+import com.food.mall.traceability.application.dto.request.TraceRequestDto;
+import com.food.mall.traceability.application.handler.ITraceHandler;
+import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(TraceRestController.class)
+class TraceRestControllerTest {
+
+    private static final String TRACES_URL = "/api/v1/traces";
+
+    private static final String VALIDATION_ERROR_MESSAGE = "La solicitud tiene datos inválidos";
+    private static final String MALFORMED_REQUEST_MESSAGE = "El cuerpo de la solicitud no es válido o tiene un formato incorrecto";
+    private static final String INTERNAL_ERROR_MESSAGE = "Ocurrió un error inesperado";
+    private static final String PERSISTENCE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
+
+    private static final String ORDER_ID_REQUIRED_MESSAGE = "El id del pedido es obligatorio";
+    private static final String ORDER_ID_POSITIVE_MESSAGE = "El id del pedido debe ser mayor a 0";
+    private static final String RESTAURANT_ID_REQUIRED_MESSAGE = "El id del restaurante es obligatorio";
+    private static final String RESTAURANT_ID_POSITIVE_MESSAGE = "El id del restaurante debe ser mayor a 0";
+    private static final String CLIENT_ID_REQUIRED_MESSAGE = "El id del cliente es obligatorio";
+    private static final String CLIENT_ID_POSITIVE_MESSAGE = "El id del cliente debe ser mayor a 0";
+    private static final String OWNER_ID_REQUIRED_MESSAGE = "El id del propietario es obligatorio";
+    private static final String OWNER_ID_POSITIVE_MESSAGE = "El id del propietario debe ser mayor a 0";
+    private static final String EMPLOYEE_ID_POSITIVE_MESSAGE = "El id del empleado debe ser mayor a 0";
+    private static final String STATUS_REQUIRED_MESSAGE = "El estado es obligatorio";
+    private static final String INIT_AT_REQUIRED_MESSAGE = "La fecha de creación del pedido es obligatoria";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private ITraceHandler traceHandler;
+
+    private ResultActions postTrace(String json) throws Exception {
+        return mockMvc.perform(post(TRACES_URL)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    // @Captor does not work in @WebMvcTest, so the captor is created by hand
+    private TraceRequestDto captureRequest() {
+        ArgumentCaptor<TraceRequestDto> captor = ArgumentCaptor.forClass(TraceRequestDto.class);
+        verify(traceHandler).saveStatusChange(captor.capture());
+        return captor.getValue();
+    }
+
+    // ---------- 204 ----------
+
+    @Test
+    void saveStatusChangeShouldReturn204WithoutBody() throws Exception {
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void saveStatusChangeShouldPassTheFirstStatusToTheHandlerWithNullEmployeeAndEndAt() throws Exception {
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson());
+
+        TraceRequestDto request = captureRequest();
+        assertEquals(1L, request.orderId());
+        assertEquals(3L, request.restaurantId());
+        assertEquals(12L, request.clientId());
+        assertEquals(2L, request.ownerId());
+        assertNull(request.employeeId());
+        assertEquals("PENDING", request.status());
+        // Jackson moves the date to UTC: compare instants, not equals()
+        assertTrue(TraceRequestDtoTestBuilder.INIT_AT.isEqual(request.initAt()));
+        assertNull(request.endAt());
+    }
+
+    @Test
+    void saveStatusChangeShouldPassTheEmployeeAndEndAtWhenTheOrderIsDelivered() throws Exception {
+        postTrace(TraceRequestDtoTestBuilder.aDeliveredRequest().toJson())
+                .andExpect(status().isNoContent());
+
+        TraceRequestDto request = captureRequest();
+        assertEquals(7L, request.employeeId());
+        assertEquals("DELIVERED", request.status());
+        assertTrue(TraceRequestDtoTestBuilder.END_AT.isEqual(request.endAt()));
+    }
+
+    @Test
+    void saveStatusChangeShouldAcceptDatesWithOnlyTheOffset() throws Exception {
+        String json = TraceRequestDtoTestBuilder.aTraceRequest().toJson()
+                .replace("2026-12-11T15:00:00.000000000-05:00[America/Bogota]", "2026-12-11T15:00:00-05:00");
+
+        postTrace(json).andExpect(status().isNoContent());
+
+        assertTrue(TraceRequestDtoTestBuilder.INIT_AT.isEqual(captureRequest().initAt()));
+    }
+
+    // ---------- 400 validation ----------
+
+    @Test
+    void saveStatusChangeShouldReturn400WithEveryRequiredFieldWhenTheyAreNull() throws Exception {
+        String json = TraceRequestDtoTestBuilder.aTraceRequest()
+                .withOrderId(null)
+                .withRestaurantId(null)
+                .withClientId(null)
+                .withOwnerId(null)
+                .withStatus(null)
+                .withInitAt(null)
+                .toJson();
+
+        postTrace(json)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value(VALIDATION_ERROR_MESSAGE))
+                .andExpect(jsonPath("$.errors.orderId").value(ORDER_ID_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.restaurantId").value(RESTAURANT_ID_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.clientId").value(CLIENT_ID_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.ownerId").value(OWNER_ID_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.status").value(STATUS_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.initAt").value(INIT_AT_REQUIRED_MESSAGE))
+                .andExpect(jsonPath("$.errors.employeeId").doesNotExist())
+                .andExpect(jsonPath("$.errors.endAt").doesNotExist());
+
+        verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, -1L})
+    void saveStatusChangeShouldReturn400WhenTheIdsAreNotPositive(Long invalidId) throws Exception {
+        String json = TraceRequestDtoTestBuilder.aTraceRequest()
+                .withOrderId(invalidId)
+                .withRestaurantId(invalidId)
+                .withClientId(invalidId)
+                .withOwnerId(invalidId)
+                .withEmployeeId(invalidId)
+                .toJson();
+
+        postTrace(json)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.orderId").value(ORDER_ID_POSITIVE_MESSAGE))
+                .andExpect(jsonPath("$.errors.restaurantId").value(RESTAURANT_ID_POSITIVE_MESSAGE))
+                .andExpect(jsonPath("$.errors.clientId").value(CLIENT_ID_POSITIVE_MESSAGE))
+                .andExpect(jsonPath("$.errors.ownerId").value(OWNER_ID_POSITIVE_MESSAGE))
+                .andExpect(jsonPath("$.errors.employeeId").value(EMPLOYEE_ID_POSITIVE_MESSAGE));
+
+        verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void saveStatusChangeShouldReturn400WhenTheStatusIsBlank(String blankStatus) throws Exception {
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().withStatus(blankStatus).toJson())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.status").value(STATUS_REQUIRED_MESSAGE));
+
+        verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    // ---------- 400 malformed ----------
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"orderId\": \"abc\", \"restaurantId\": 3, \"clientId\": 12, \"ownerId\": 2, \"status\": \"PENDING\","
+                    + " \"initAt\": \"2026-12-11T15:00:00-05:00\"}",
+            "{\"orderId\": 1, \"restaurantId\": 3, \"clientId\": 12, \"ownerId\": 2, \"status\": \"PENDING\","
+                    + " \"initAt\": \"11/12/2026 15:00\"}",
+            "{\"orderId\": 1,",
+            ""
+    })
+    void saveStatusChangeShouldReturn400WhenTheBodyIsMalformed(String malformedJson) throws Exception {
+        postTrace(malformedJson)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(MALFORMED_REQUEST_MESSAGE))
+                .andExpect(jsonPath("$.errors").isEmpty());
+
+        verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    // ---------- 503 / 500 ----------
+
+    @Test
+    void saveStatusChangeShouldReturn503WhenDynamoDbFails() throws Exception {
+        doThrow(new TracePersistenceException(PERSISTENCE_ERROR_MESSAGE, new RuntimeException("aws")))
+                .when(traceHandler).saveStatusChange(any());
+
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.message").value(PERSISTENCE_ERROR_MESSAGE));
+    }
+
+    @Test
+    void saveStatusChangeShouldReturn500WithoutDetailsOnUnexpectedErrors() throws Exception {
+        doThrow(new IllegalStateException("internal detail")).when(traceHandler).saveStatusChange(any());
+
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.message").value(INTERNAL_ERROR_MESSAGE));
+    }
+}

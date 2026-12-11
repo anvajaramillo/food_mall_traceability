@@ -1,6 +1,7 @@
 package com.food.mall.traceability.application.dto.request;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
@@ -36,6 +37,7 @@ public record TraceRequestDto(
 
         @Schema(example = "EN_PREPARACION")
         @NotNull(message = "El estado es obligatorio")
+        @NotBlank(message = "El estado es obligatorio")
         String status,
 
         // creation date of the order, sent by food_mall_square in every call
