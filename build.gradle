@@ -28,6 +28,7 @@ dependencies {
     implementation "org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1"
     implementation "org.mapstruct:mapstruct:1.6.3"
     implementation "software.amazon.awssdk:dynamodb:${awsSdkVersion}"
+    implementation "software.amazon.awssdk:dynamodb-enhanced:${awsSdkVersion}"
     compileOnly "org.projectlombok:lombok:1.18.48"
     developmentOnly "org.springframework.boot:spring-boot-devtools:4.2.0"
     runtimeOnly "software.amazon.awssdk:sso:${awsSdkVersion}"
