@@ -10,16 +10,21 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.model.IgnoreNullsMode;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.UpdateItemEnhancedRequest;
 
+import java.time.ZonedDateTime;
 import java.util.List;
 
 @Component
 @RequiredArgsConstructor
 public class TraceDynamoDbAdapter implements ITracePersistencePort {
 
-    private static final String PERSISTENCE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
+    private static final String SAVE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
+    private static final String QUERY_ERROR_MESSAGE = "No se pudo consultar la trazabilidad de los pedidos";
 
     private final DynamoDbTable<TraceEntity> traceTable;
     private final ITraceEntityMapper traceEntityMapper;
@@ -41,7 +46,40 @@ public class TraceDynamoDbAdapter implements ITracePersistencePort {
             traceTable.updateItem(request);
         } catch (SdkException ex) {
             // covers AWS errors and client errors (e.g. expired SSO session, no network)
-            throw new TracePersistenceException(PERSISTENCE_ERROR_MESSAGE, ex);
+            throw new TracePersistenceException(SAVE_ERROR_MESSAGE, ex);
         }
+    }
+
+    @Override
+    public List<TraceModel> getClientTraces(Long restaurantId, Long clientId, ZonedDateTime from, ZonedDateTime to) {
+        // client-index: restaurantId = :restaurantId AND clientId = :clientId AND initAt BETWEEN :from AND :to
+        // (with multi-attribute keys every sort attribute but the last one must be compared with equals)
+        QueryConditional clientOrdersInWindow = QueryConditional.sortBetween(
+                windowKey(restaurantId, clientId, from),
+                windowKey(restaurantId, clientId, to));
+
+        QueryEnhancedRequest request = QueryEnhancedRequest.builder()
+                .queryConditional(clientOrdersInWindow)
+                // newest orders first
+                .scanIndexForward(false)
+                .build();
+        try {
+            // the index returns pages of up to 1 MB; items() goes through all of them
+            List<TraceEntity> entities = traceTable.index(TraceEntity.CLIENT_INDEX).query(request).stream()
+                    .flatMap(page -> page.items().stream())
+                    .toList();
+            return traceEntityMapper.toModelList(entities);
+        } catch (SdkException ex) {
+            throw new TracePersistenceException(QUERY_ERROR_MESSAGE, ex);
+        }
+    }
+
+    // key of one edge of the window: same restaurant and client, date with the stored text format
+    private Key windowKey(Long restaurantId, Long clientId, ZonedDateTime date) {
+        return Key.builder()
+                .partitionValue(restaurantId)
+                .addSortValue(clientId)
+                .addSortValue(traceEntityMapper.toText(date))
+                .build();
     }
 }

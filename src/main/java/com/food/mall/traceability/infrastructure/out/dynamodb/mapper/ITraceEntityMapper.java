@@ -11,6 +11,7 @@ import org.mapstruct.ReportingPolicy;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 @Mapper(componentModel = "spring",
         unmappedTargetPolicy = ReportingPolicy.IGNORE,
@@ -28,10 +29,22 @@ public interface ITraceEntityMapper {
 
     StatusChangeEntity toEntity(StatusChangeModel statusChange);
 
+    // reading: the full history comes from DynamoDB
+    TraceModel toModel(TraceEntity entity);
+
+    StatusChangeModel toModel(StatusChangeEntity entity);
+
+    List<TraceModel> toModelList(List<TraceEntity> entities);
+
     // MapStruct uses this method for every ZonedDateTime -> String field (initAt, endAt, dateTime)
     // the date is moved to America/Bogota first: a date sent only with offset (-05:00) or in another zone
     // is stored with the same text standard as the rest
     default String toText(ZonedDateTime date) {
         return date == null ? null : date.withZoneSameInstant(ZONE_ID).format(DATE_FORMATTER);
+    }
+
+    // MapStruct uses this method for every String -> ZonedDateTime field when reading
+    default ZonedDateTime toDate(String text) {
+        return text == null ? null : ZonedDateTime.parse(text, DATE_FORMATTER);
     }
 }
