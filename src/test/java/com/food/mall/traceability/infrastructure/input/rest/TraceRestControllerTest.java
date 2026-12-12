@@ -3,6 +3,8 @@ package com.food.mall.traceability.infrastructure.input.rest;
 import com.food.mall.traceability.application.dto.builder.request.TraceRequestDtoTestBuilder;
 import com.food.mall.traceability.application.dto.request.TraceRequestDto;
 import com.food.mall.traceability.application.handler.ITraceHandler;
+import com.food.mall.traceability.infrastructure.configuration.security.SecurityConfig;
+import com.food.mall.traceability.infrastructure.exceptionhandler.SecurityErrorHandler;
 import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,7 +13,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -23,12 +31,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(TraceRestController.class)
+@Import({SecurityConfig.class, SecurityErrorHandler.class})
+// every request is authenticated unless the test says otherwise (any role is accepted)
+@WithMockUser
 class TraceRestControllerTest {
 
     private static final String TRACES_URL = "/api/v1/traces";
@@ -49,12 +62,20 @@ class TraceRestControllerTest {
     private static final String EMPLOYEE_ID_POSITIVE_MESSAGE = "El id del empleado debe ser mayor a 0";
     private static final String STATUS_REQUIRED_MESSAGE = "El estado es obligatorio";
     private static final String INIT_AT_REQUIRED_MESSAGE = "La fecha de creación del pedido es obligatoria";
+    private static final String UNAUTHORIZED_MESSAGE = "Debes iniciar sesión para acceder a este recurso";
+
+    // the JwtDecoder is mocked, so the text of the token is never verified
+    private static final String INVALID_TOKEN = "invalid.jwt.token";
+    private static final String BEARER_PREFIX = "Bearer ";
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
     private ITraceHandler traceHandler;
+    // replaces the real decoder of JwtConfig (not loaded by @WebMvcTest)
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
 
     private ResultActions postTrace(String json) throws Exception {
         return mockMvc.perform(post(TRACES_URL)
@@ -67,6 +88,34 @@ class TraceRestControllerTest {
         ArgumentCaptor<TraceRequestDto> captor = ArgumentCaptor.forClass(TraceRequestDto.class);
         verify(traceHandler).saveStatusChange(captor.capture());
         return captor.getValue();
+    }
+
+    // ---------- 401 ----------
+
+    @Test
+    @WithAnonymousUser
+    void saveStatusChangeShouldReturn401WithoutToken() throws Exception {
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.message").value(UNAUTHORIZED_MESSAGE));
+
+        verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    @Test
+    @WithAnonymousUser
+    void saveStatusChangeShouldReturn401WhenTheTokenIsInvalid() throws Exception {
+        when(jwtDecoder.decode(INVALID_TOKEN)).thenThrow(new BadJwtException("invalid signature"));
+
+        mockMvc.perform(post(TRACES_URL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
+                        .header(HttpHeaders.AUTHORIZATION, BEARER_PREFIX + INVALID_TOKEN))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value(UNAUTHORIZED_MESSAGE));
+
+        verify(traceHandler, never()).saveStatusChange(any());
     }
 
     // ---------- 204 ----------
@@ -103,6 +152,15 @@ class TraceRestControllerTest {
         assertEquals(7L, request.employeeId());
         assertEquals("DELIVERED", request.status());
         assertTrue(TraceRequestDtoTestBuilder.END_AT.isEqual(request.endAt()));
+    }
+
+    @Test
+    void saveStatusChangeShouldAcceptAnyStatusText() throws Exception {
+        // the status is not validated against a list of values
+        postTrace(TraceRequestDtoTestBuilder.aTraceRequest().withStatus("ANY_STATUS").toJson())
+                .andExpect(status().isNoContent());
+
+        assertEquals("ANY_STATUS", captureRequest().status());
     }
 
     @Test
@@ -169,7 +227,7 @@ class TraceRestControllerTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"   "})
-    void saveStatusChangeShouldReturn400WhenTheStatusIsBlank(String blankStatus) throws Exception {
+    void saveStatusChangeShouldReturn400WhenTheStatusIsNullOrBlank(String blankStatus) throws Exception {
         postTrace(TraceRequestDtoTestBuilder.aTraceRequest().withStatus(blankStatus).toJson())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.status").value(STATUS_REQUIRED_MESSAGE));

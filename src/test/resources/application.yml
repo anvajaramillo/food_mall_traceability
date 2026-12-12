@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: food_mall_traceability
+
+aws:
+  region: us-east-2
+  profile: food-mall
+  dynamodb:
+    traces-table: food_mall_traces
+
+security:
+  jwt:
+    secret: qwPImPaYOtHAUFBQO1PIoTP8C9yLrRIXIdJE7UZqe0s=

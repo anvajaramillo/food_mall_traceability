@@ -16,3 +16,7 @@ aws:
   profile: ${AWS_PROFILE}
   dynamodb:
     traces-table: ${AWS_DYNAMODB_TRACES_TABLE:food_mall_traces}
+
+security:
+  jwt:
+    secret: ${JWT_SECRET}
