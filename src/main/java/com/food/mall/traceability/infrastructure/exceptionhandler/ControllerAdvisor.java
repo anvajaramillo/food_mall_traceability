@@ -1,5 +1,6 @@
 package com.food.mall.traceability.infrastructure.exceptionhandler;
 
+import com.food.mall.traceability.infrastructure.out.dynamodb.exception.GetTraceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -63,8 +64,8 @@ public class ControllerAdvisor {
     }
 
     // 503: DynamoDB could not be reached or rejected the request (e.g. expired SSO session)
-    @ExceptionHandler(TracePersistenceException.class)
-    public ResponseEntity<ErrorResponse> handleTracePersistence(TracePersistenceException ex) {
+    @ExceptionHandler({TracePersistenceException.class, GetTraceException.class})
+    public ResponseEntity<ErrorResponse> handleTracePersistence(RuntimeException ex) {
         log.error("Error en DynamoDB", ex);
         return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), Map.of());
     }

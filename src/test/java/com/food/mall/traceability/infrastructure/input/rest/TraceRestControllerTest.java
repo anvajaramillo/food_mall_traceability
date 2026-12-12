@@ -1,10 +1,13 @@
 package com.food.mall.traceability.infrastructure.input.rest;
 
 import com.food.mall.traceability.application.dto.builder.request.TraceRequestDtoTestBuilder;
+import com.food.mall.traceability.application.dto.builder.response.TraceResponseDtoTestBuilder;
 import com.food.mall.traceability.application.dto.request.TraceRequestDto;
+import com.food.mall.traceability.domain.model.builder.StatusChangeModelTestBuilder;
 import com.food.mall.traceability.application.handler.ITraceHandler;
 import com.food.mall.traceability.infrastructure.configuration.security.SecurityConfig;
 import com.food.mall.traceability.infrastructure.exceptionhandler.SecurityErrorHandler;
+import com.food.mall.traceability.infrastructure.out.dynamodb.exception.GetTraceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,6 +27,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,6 +38,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -45,6 +51,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TraceRestControllerTest {
 
     private static final String TRACES_URL = "/api/v1/traces";
+    private static final String CLIENT_TRACES_URL = "/api/v1/traces/restaurants/{restaurantId}";
+    private static final Long RESTAURANT_ID = 3L;
+    private static final String CLIENT_ID = "12";
+    private static final String CLIENT_ROLE = "CLIENT";
+    private static final String FORBIDDEN_MESSAGE = "No tienes permisos para realizar esta acción";
+    private static final String QUERY_ERROR_MESSAGE = "No se pudo consultar la trazabilidad de los pedidos";
+    private static final String INVALID_RESTAURANT_ID_MESSAGE = "El parámetro 'restaurantId' tiene un formato inválido";
 
     private static final String VALIDATION_ERROR_MESSAGE = "La solicitud tiene datos inválidos";
     private static final String MALFORMED_REQUEST_MESSAGE = "El cuerpo de la solicitud no es válido o tiene un formato incorrecto";
@@ -116,6 +129,16 @@ class TraceRestControllerTest {
                 .andExpect(jsonPath("$.message").value(UNAUTHORIZED_MESSAGE));
 
         verify(traceHandler, never()).saveStatusChange(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CLIENT", "EMPLOYEE", "OWNER", "ADMINISTRATOR"})
+    void saveStatusChangeShouldAcceptAnyRole(String role) throws Exception {
+        mockMvc.perform(post(TRACES_URL)
+                        .with(user("7").roles(role))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(TraceRequestDtoTestBuilder.aTraceRequest().toJson()))
+                .andExpect(status().isNoContent());
     }
 
     // ---------- 204 ----------
@@ -275,5 +298,88 @@ class TraceRestControllerTest {
         postTrace(TraceRequestDtoTestBuilder.aTraceRequest().toJson())
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.message").value(INTERNAL_ERROR_MESSAGE));
+    }
+
+    // ---------- GET /restaurants/{restaurantId} ----------
+
+    private ResultActions getClientTraces(String restaurantId, String role) throws Exception {
+        return mockMvc.perform(get(CLIENT_TRACES_URL, restaurantId).with(user(CLIENT_ID).roles(role)));
+    }
+
+    @Test
+    void getClientTracesShouldReturn200WithTheTracesOfTheHandler() throws Exception {
+        when(traceHandler.getClientTraces(RESTAURANT_ID)).thenReturn(List.of(
+                TraceResponseDtoTestBuilder.aDeliveredTraceResponse().withOrderId(2L).build(),
+                TraceResponseDtoTestBuilder.aTraceResponse().build()));
+
+        getClientTraces(String.valueOf(RESTAURANT_ID), CLIENT_ROLE)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].orderId").value(2))
+                .andExpect(jsonPath("$[0].endAt").exists())
+                .andExpect(jsonPath("$[1].orderId").value(1))
+                .andExpect(jsonPath("$[1].history[0].status").value(StatusChangeModelTestBuilder.STATUS));
+
+        verify(traceHandler).getClientTraces(RESTAURANT_ID);
+    }
+
+    @Test
+    void getClientTracesShouldReturn200WithAnEmptyListWhenThereAreNoTraces() throws Exception {
+        when(traceHandler.getClientTraces(RESTAURANT_ID)).thenReturn(List.of());
+
+        getClientTraces(String.valueOf(RESTAURANT_ID), CLIENT_ROLE)
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void getClientTracesShouldReturn400WhenTheRestaurantIdIsNotPositive(String restaurantId) throws Exception {
+        getClientTraces(restaurantId, CLIENT_ROLE)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(VALIDATION_ERROR_MESSAGE))
+                .andExpect(jsonPath("$.errors.restaurantId").value(RESTAURANT_ID_POSITIVE_MESSAGE));
+
+        verify(traceHandler, never()).getClientTraces(any());
+    }
+
+    @Test
+    void getClientTracesShouldReturn400WhenTheRestaurantIdIsNotANumber() throws Exception {
+        getClientTraces("abc", CLIENT_ROLE)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(INVALID_RESTAURANT_ID_MESSAGE));
+
+        verify(traceHandler, never()).getClientTraces(any());
+    }
+
+    @Test
+    @WithAnonymousUser
+    void getClientTracesShouldReturn401WithoutToken() throws Exception {
+        mockMvc.perform(get(CLIENT_TRACES_URL, RESTAURANT_ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value(UNAUTHORIZED_MESSAGE));
+
+        verify(traceHandler, never()).getClientTraces(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OWNER", "EMPLOYEE", "ADMINISTRATOR"})
+    void getClientTracesShouldReturn403WhenTheUserIsNotAClient(String role) throws Exception {
+        getClientTraces(String.valueOf(RESTAURANT_ID), role)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.message").value(FORBIDDEN_MESSAGE));
+
+        verify(traceHandler, never()).getClientTraces(any());
+    }
+
+    @Test
+    void getClientTracesShouldReturn503WhenDynamoDbFails() throws Exception {
+        when(traceHandler.getClientTraces(RESTAURANT_ID))
+                .thenThrow(new GetTraceException(QUERY_ERROR_MESSAGE, new RuntimeException("aws")));
+
+        getClientTraces(String.valueOf(RESTAURANT_ID), CLIENT_ROLE)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(QUERY_ERROR_MESSAGE));
     }
 }

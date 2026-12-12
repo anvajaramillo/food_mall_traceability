@@ -7,6 +7,7 @@ import com.food.mall.traceability.domain.model.builder.TraceModelTestBuilder;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.TraceEntity;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.builder.StatusChangeEntityTestBuilder;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.builder.TraceEntityTestBuilder;
+import com.food.mall.traceability.infrastructure.out.dynamodb.exception.GetTraceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.mapper.ITraceEntityMapper;
 import org.junit.jupiter.api.Test;
@@ -22,18 +23,24 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbIndex;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.model.Page;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.IgnoreNullsMode;
 import software.amazon.awssdk.enhanced.dynamodb.model.UpdateItemEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,11 +48,18 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TraceDynamoDbAdapterTest {
 
-    private static final String PERSISTENCE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
+    private static final String SAVE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
     private static final String DELIVERED = "DELIVERED";
+    private static final String QUERY_ERROR_MESSAGE = "No se pudo consultar la trazabilidad de los pedidos";
+    private static final Long RESTAURANT_ID = 3L;
+    private static final Long CLIENT_ID = 12L;
+    private static final ZonedDateTime TO = StatusChangeModelTestBuilder.DATE_TIME;
+    private static final ZonedDateTime FROM = TO.minusHours(24);
 
     @Mock
     private DynamoDbTable<TraceEntity> traceTable;
+    @Mock
+    private DynamoDbIndex<TraceEntity> clientIndex;
     // real mapper: the test checks the entity that really reaches the table
     @Spy
     private ITraceEntityMapper traceEntityMapper = Mappers.getMapper(ITraceEntityMapper.class);
@@ -104,6 +118,14 @@ class TraceDynamoDbAdapterTest {
     }
 
     @Test
+    void saveTraceShouldNotUseConditionSoItCreatesOrUpdatesTheItem() {
+        UpdateItemEnhancedRequest<TraceEntity> request = saveAndCapture(TraceModelTestBuilder.aTrace().build(),
+                pendingChange);
+
+        assertNull(request.conditionExpression());
+    }
+
+    @Test
     void saveTraceShouldUseTheMapperForTheTraceAndTheStatusChange() {
         TraceModel trace = TraceModelTestBuilder.aTrace().build();
 
@@ -122,7 +144,64 @@ class TraceDynamoDbAdapterTest {
         TracePersistenceException exception = assertThrows(TracePersistenceException.class,
                 () -> traceDynamoDbAdapter.saveTrace(trace, pendingChange));
 
-        assertEquals(PERSISTENCE_ERROR_MESSAGE, exception.getMessage());
+        assertEquals(SAVE_ERROR_MESSAGE, exception.getMessage());
+        assertSame(sdkException, exception.getCause());
+    }
+
+    // ---------- getClientTraces ----------
+
+    // index that answers the query with the given pages
+    @SafeVarargs
+    private void indexReturns(Page<TraceEntity>... pages) {
+        when(traceTable.index(TraceEntity.CLIENT_INDEX)).thenReturn(clientIndex);
+        when(clientIndex.query(any(QueryEnhancedRequest.class))).thenReturn(() -> List.of(pages).iterator());
+    }
+
+    @Test
+    void getClientTracesShouldQueryTheClientIndexNewestFirst() {
+        indexReturns(Page.create(List.of()));
+
+        traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO);
+
+        verify(traceTable).index(TraceEntity.CLIENT_INDEX);
+        ArgumentCaptor<QueryEnhancedRequest> queryCaptor = ArgumentCaptor.forClass(QueryEnhancedRequest.class);
+        verify(clientIndex).query(queryCaptor.capture());
+        assertEquals(Boolean.FALSE, queryCaptor.getValue().scanIndexForward());
+    }
+
+    @Test
+    void getClientTracesShouldReturnTheTracesOfAllThePages() {
+        indexReturns(
+                Page.create(List.of(TraceEntityTestBuilder.aTraceEntity().withOrderId(3L).build(),
+                        TraceEntityTestBuilder.aTraceEntity().withOrderId(2L).build())),
+                Page.create(List.of(TraceEntityTestBuilder.aDeliveredTraceEntity().build())));
+        List<TraceModel> expected = List.of(
+                TraceModelTestBuilder.aTrace().withOrderId(3L).build(),
+                TraceModelTestBuilder.aTrace().withOrderId(2L).build(),
+                TraceModelTestBuilder.aDeliveredTrace().build());
+
+        List<TraceModel> result = traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getClientTracesShouldReturnAnEmptyListWhenThereAreNoTraces() {
+        indexReturns(Page.create(List.of()));
+
+        assertTrue(traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO).isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("sdkExceptions")
+    void getClientTracesShouldThrowGetTraceExceptionWhenDynamoDbFails(SdkException sdkException) {
+        when(traceTable.index(TraceEntity.CLIENT_INDEX)).thenReturn(clientIndex);
+        when(clientIndex.query(any(QueryEnhancedRequest.class))).thenThrow(sdkException);
+
+        GetTraceException exception = assertThrows(GetTraceException.class,
+                () -> traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO));
+
+        assertEquals(QUERY_ERROR_MESSAGE, exception.getMessage());
         assertSame(sdkException, exception.getCause());
     }
 }

@@ -4,6 +4,7 @@ import com.food.mall.traceability.domain.model.StatusChangeModel;
 import com.food.mall.traceability.domain.model.TraceModel;
 import com.food.mall.traceability.domain.spi.persistence.ITracePersistencePort;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.TraceEntity;
+import com.food.mall.traceability.infrastructure.out.dynamodb.exception.GetTraceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.exception.TracePersistenceException;
 import com.food.mall.traceability.infrastructure.out.dynamodb.mapper.ITraceEntityMapper;
 import lombok.RequiredArgsConstructor;
@@ -70,7 +71,7 @@ public class TraceDynamoDbAdapter implements ITracePersistencePort {
                     .toList();
             return traceEntityMapper.toModelList(entities);
         } catch (SdkException ex) {
-            throw new TracePersistenceException(QUERY_ERROR_MESSAGE, ex);
+            throw new GetTraceException(QUERY_ERROR_MESSAGE, ex);
         }
     }
 

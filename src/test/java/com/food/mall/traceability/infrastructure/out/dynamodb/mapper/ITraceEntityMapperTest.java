@@ -14,12 +14,18 @@ import org.mapstruct.factory.Mappers;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ITraceEntityMapperTest {
+
+    private static final String IN_PREPARATION = "IN_PREPARATION";
+    private static final ZonedDateTime IN_PREPARATION_DATE =
+            ZonedDateTime.of(2026, 12, 11, 15, 5, 0, 0, ZoneId.of("America/Bogota"));
+    private static final String IN_PREPARATION_DATE_TEXT = "2026-12-11T15:05:00.000000000-05:00[America/Bogota]";
 
     private final ITraceEntityMapper traceEntityMapper = Mappers.getMapper(ITraceEntityMapper.class);
 
@@ -88,5 +94,68 @@ class ITraceEntityMapperTest {
     @Test
     void toTextShouldReturnNullWhenTheDateIsNull() {
         assertNull(traceEntityMapper.toText(null));
+    }
+
+    // ---------- reading ----------
+
+    @Test
+    void toModelShouldMapTheEntityWithItsFullHistory() {
+        StatusChangeEntity inPreparation = StatusChangeEntityTestBuilder.aStatusChangeEntity()
+                .withStatus(IN_PREPARATION).withDateTime(IN_PREPARATION_DATE_TEXT).build();
+        TraceEntity entity = TraceEntityTestBuilder.anInPreparationTraceEntity()
+                .withHistory(List.of(StatusChangeEntityTestBuilder.aStatusChangeEntity().build(), inPreparation))
+                .build();
+        TraceModel expected = TraceModelTestBuilder.anInPreparationTrace()
+                .withHistory(List.of(
+                        StatusChangeModelTestBuilder.aStatusChange().build(),
+                        StatusChangeModelTestBuilder.aStatusChange().withStatus(IN_PREPARATION)
+                                .withDateTime(IN_PREPARATION_DATE).build()))
+                .build();
+
+        TraceModel result = traceEntityMapper.toModel(entity);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void toModelShouldMapTheEndAtWhenTheOrderIsDelivered() {
+        TraceModel expected = TraceModelTestBuilder.aDeliveredTrace().build();
+
+        TraceModel result = traceEntityMapper.toModel(TraceEntityTestBuilder.aDeliveredTraceEntity().build());
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void toModelShouldReturnNullWhenTheEntityIsNull() {
+        assertNull(traceEntityMapper.toModel((TraceEntity) null));
+    }
+
+    @Test
+    void toModelListShouldKeepTheOrderOfTheEntities() {
+        List<TraceEntity> entities = List.of(
+                TraceEntityTestBuilder.aTraceEntity().withOrderId(2L).build(),
+                TraceEntityTestBuilder.aTraceEntity().withOrderId(1L).build());
+        List<TraceModel> expected = List.of(
+                TraceModelTestBuilder.aTrace().withOrderId(2L).build(),
+                TraceModelTestBuilder.aTrace().withOrderId(1L).build());
+
+        List<TraceModel> result = traceEntityMapper.toModelList(entities);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void toDateShouldReadTheStoredTextWithItsZone() {
+        ZonedDateTime result = traceEntityMapper.toDate(TraceEntityTestBuilder.INIT_AT);
+
+        // same local time and zone, not only the same instant
+        assertEquals(TraceModelTestBuilder.INIT_AT, result);
+        assertEquals(ZoneId.of("America/Bogota"), result.getZone());
+    }
+
+    @Test
+    void toDateShouldReturnNullWhenTheTextIsNull() {
+        assertNull(traceEntityMapper.toDate(null));
     }
 }
