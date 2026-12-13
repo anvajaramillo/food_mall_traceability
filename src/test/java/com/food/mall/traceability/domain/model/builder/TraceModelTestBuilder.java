@@ -2,6 +2,7 @@ package com.food.mall.traceability.domain.model.builder;
 
 import com.food.mall.traceability.domain.model.StatusChangeModel;
 import com.food.mall.traceability.domain.model.TraceModel;
+import com.food.mall.traceability.domain.usecase.TraceUseCase;
 
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -35,9 +36,23 @@ public class TraceModelTestBuilder {
         return aTrace().withEmployeeId(7L);
     }
 
-    // Trace of a delivered order: chef and end date
+    // Trace of a delivered order as food_mall_square sends it: chef, endAt null (it only comes on READY)
     public static TraceModelTestBuilder aDeliveredTrace() {
-        return anInPreparationTrace().withEndAt(END_AT);
+        return anInPreparationTrace();
+    }
+
+    // Trace of a delivered order as it is read from DynamoDB: keeps the endAt saved when it went to READY
+    public static TraceModelTestBuilder aStoredDeliveredTrace() {
+        return aDeliveredTrace().withEndAt(END_AT);
+    }
+
+    // Trace of an order that went through READY: chef, end date and READY in its history,
+    // so it has a duration of 40 minutes (INIT_AT -> END_AT)
+    public static TraceModelTestBuilder aReadyTrace() {
+        return aDeliveredTrace().withEndAt(END_AT)
+                .withHistory(List.of(
+                        StatusChangeModelTestBuilder.aStatusChange().build(),
+                        StatusChangeModelTestBuilder.aStatusChange().withStatus(TraceUseCase.READY_STATUS).build()));
     }
 
     public TraceModelTestBuilder withOrderId(Long orderId) {

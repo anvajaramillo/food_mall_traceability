@@ -1,4 +1,14 @@
 package com.food.mall.traceability.application.mapper;
 
-public interface IEmployeeAverageDtoMapper {
+import com.food.mall.traceability.application.dto.response.EmployeeAverageResponseDto;
+import com.food.mall.traceability.domain.model.EmployeeAverageModel;
+import org.mapstruct.Mapper;
+import org.mapstruct.ReportingPolicy;
+
+@Mapper(componentModel = "spring",
+        unmappedTargetPolicy = ReportingPolicy.IGNORE,
+        unmappedSourcePolicy = ReportingPolicy.IGNORE)
+public interface IEmployeeAverageDtoMapper extends IDurationDtoMapper {
+
+    EmployeeAverageResponseDto toResponse(EmployeeAverageModel employeeAverage);
 }

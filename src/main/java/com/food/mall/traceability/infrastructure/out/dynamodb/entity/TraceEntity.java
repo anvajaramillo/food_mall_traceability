@@ -32,6 +32,7 @@ public class TraceEntity {
     private Long ownerId;
     // key of employee-index: never written as null (the adapter uses ignoreNulls)
     private Long employeeId;
+
     // dates as text with the fixed format of ITraceEntityMapper, so the sort keys keep the date order
     private String initAt;
     private String endAt;
@@ -69,5 +70,10 @@ public class TraceEntity {
     @DynamoDbSecondarySortKey(indexNames = {CLIENT_INDEX, EMPLOYEE_INDEX}, order = Order.SECOND)
     public String getInitAt() {
         return initAt;
+    }
+
+    @DynamoDbUpdateBehavior(UpdateBehavior.WRITE_IF_NOT_EXISTS)
+    public String getEndAt() {
+        return endAt;
     }
 }

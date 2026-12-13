@@ -4,6 +4,7 @@ import com.food.mall.traceability.domain.model.StatusChangeModel;
 import com.food.mall.traceability.domain.model.TraceModel;
 import com.food.mall.traceability.domain.model.builder.StatusChangeModelTestBuilder;
 import com.food.mall.traceability.domain.model.builder.TraceModelTestBuilder;
+import com.food.mall.traceability.domain.usecase.TraceUseCase;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.TraceEntity;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.builder.StatusChangeEntityTestBuilder;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.builder.TraceEntityTestBuilder;
@@ -49,10 +50,10 @@ import static org.mockito.Mockito.when;
 class TraceDynamoDbAdapterTest {
 
     private static final String SAVE_ERROR_MESSAGE = "No se pudo guardar la trazabilidad del pedido";
-    private static final String DELIVERED = "DELIVERED";
     private static final String QUERY_ERROR_MESSAGE = "No se pudo consultar la trazabilidad de los pedidos";
     private static final Long RESTAURANT_ID = 3L;
     private static final Long CLIENT_ID = 12L;
+    private static final Long EMPLOYEE_ID = 7L;
     private static final ZonedDateTime TO = StatusChangeModelTestBuilder.DATE_TIME;
     private static final ZonedDateTime FROM = TO.minusHours(24);
 
@@ -60,6 +61,10 @@ class TraceDynamoDbAdapterTest {
     private DynamoDbTable<TraceEntity> traceTable;
     @Mock
     private DynamoDbIndex<TraceEntity> clientIndex;
+    @Mock
+    private DynamoDbIndex<TraceEntity> restaurantIndex;
+    @Mock
+    private DynamoDbIndex<TraceEntity> employeeIndex;
     // real mapper: the test checks the entity that really reaches the table
     @Spy
     private ITraceEntityMapper traceEntityMapper = Mappers.getMapper(ITraceEntityMapper.class);
@@ -98,12 +103,15 @@ class TraceDynamoDbAdapterTest {
 
     @Test
     void saveTraceShouldSendEmployeeAndEndAtWhenTheyArrive() {
-        StatusChangeModel deliveredChange = StatusChangeModelTestBuilder.aStatusChange().withStatus(DELIVERED).build();
+        // food_mall_square only sends endAt on READY
+        StatusChangeModel readyChange = StatusChangeModelTestBuilder.aStatusChange()
+                .withStatus(TraceUseCase.READY_STATUS).build();
         TraceEntity expected = TraceEntityTestBuilder.aDeliveredTraceEntity()
-                .withHistory(List.of(StatusChangeEntityTestBuilder.aStatusChangeEntity().withStatus(DELIVERED).build()))
+                .withHistory(List.of(StatusChangeEntityTestBuilder.aStatusChangeEntity()
+                        .withStatus(TraceUseCase.READY_STATUS).build()))
                 .build();
 
-        TraceEntity result = saveAndCapture(TraceModelTestBuilder.aDeliveredTrace().build(), deliveredChange).item();
+        TraceEntity result = saveAndCapture(TraceModelTestBuilder.aReadyTrace().build(), readyChange).item();
 
         assertThat(result).usingRecursiveComparison().isEqualTo(expected);
     }
@@ -153,8 +161,20 @@ class TraceDynamoDbAdapterTest {
     // index that answers the query with the given pages
     @SafeVarargs
     private void indexReturns(Page<TraceEntity>... pages) {
-        when(traceTable.index(TraceEntity.CLIENT_INDEX)).thenReturn(clientIndex);
-        when(clientIndex.query(any(QueryEnhancedRequest.class))).thenReturn(() -> List.of(pages).iterator());
+        indexReturns(TraceEntity.CLIENT_INDEX, clientIndex, pages);
+    }
+
+    @SafeVarargs
+    private void indexReturns(String indexName, DynamoDbIndex<TraceEntity> index, Page<TraceEntity>... pages) {
+        when(traceTable.index(indexName)).thenReturn(index);
+        when(index.query(any(QueryEnhancedRequest.class))).thenReturn(() -> List.of(pages).iterator());
+    }
+
+    // Query sent to the given index
+    private QueryEnhancedRequest queryOf(DynamoDbIndex<TraceEntity> index) {
+        ArgumentCaptor<QueryEnhancedRequest> queryCaptor = ArgumentCaptor.forClass(QueryEnhancedRequest.class);
+        verify(index).query(queryCaptor.capture());
+        return queryCaptor.getValue();
     }
 
     @Test
@@ -178,7 +198,7 @@ class TraceDynamoDbAdapterTest {
         List<TraceModel> expected = List.of(
                 TraceModelTestBuilder.aTrace().withOrderId(3L).build(),
                 TraceModelTestBuilder.aTrace().withOrderId(2L).build(),
-                TraceModelTestBuilder.aDeliveredTrace().build());
+                TraceModelTestBuilder.aStoredDeliveredTrace().build());
 
         List<TraceModel> result = traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO);
 
@@ -200,6 +220,98 @@ class TraceDynamoDbAdapterTest {
 
         GetTraceException exception = assertThrows(GetTraceException.class,
                 () -> traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO));
+
+        assertEquals(QUERY_ERROR_MESSAGE, exception.getMessage());
+        assertSame(sdkException, exception.getCause());
+    }
+
+    // ---------- getRestaurantTraces ----------
+
+    @Test
+    void getRestaurantTracesShouldQueryTheRestaurantIndexNewestFirst() {
+        indexReturns(TraceEntity.RESTAURANT_INDEX, restaurantIndex, Page.create(List.of()));
+
+        traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID, FROM, TO);
+
+        verify(traceTable).index(TraceEntity.RESTAURANT_INDEX);
+        assertEquals(Boolean.FALSE, queryOf(restaurantIndex).scanIndexForward());
+    }
+
+    @Test
+    void getRestaurantTracesShouldReturnTheTracesOfAllThePages() {
+        indexReturns(TraceEntity.RESTAURANT_INDEX, restaurantIndex,
+                Page.create(List.of(TraceEntityTestBuilder.aTraceEntity().withOrderId(2L).build())),
+                Page.create(List.of(TraceEntityTestBuilder.aDeliveredTraceEntity().build())));
+        List<TraceModel> expected = List.of(
+                TraceModelTestBuilder.aTrace().withOrderId(2L).build(),
+                TraceModelTestBuilder.aStoredDeliveredTrace().build());
+
+        List<TraceModel> result = traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID, FROM, TO);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getRestaurantTracesShouldReturnAnEmptyListWhenThereAreNoTraces() {
+        indexReturns(TraceEntity.RESTAURANT_INDEX, restaurantIndex, Page.create(List.of()));
+
+        assertTrue(traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID, FROM, TO).isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("sdkExceptions")
+    void getRestaurantTracesShouldThrowGetTraceExceptionWhenDynamoDbFails(SdkException sdkException) {
+        when(traceTable.index(TraceEntity.RESTAURANT_INDEX)).thenReturn(restaurantIndex);
+        when(restaurantIndex.query(any(QueryEnhancedRequest.class))).thenThrow(sdkException);
+
+        GetTraceException exception = assertThrows(GetTraceException.class,
+                () -> traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID, FROM, TO));
+
+        assertEquals(QUERY_ERROR_MESSAGE, exception.getMessage());
+        assertSame(sdkException, exception.getCause());
+    }
+
+    // ---------- getEmployeeTraces ----------
+
+    @Test
+    void getEmployeeTracesShouldQueryTheEmployeeIndexNewestFirst() {
+        indexReturns(TraceEntity.EMPLOYEE_INDEX, employeeIndex, Page.create(List.of()));
+
+        traceDynamoDbAdapter.getEmployeeTraces(RESTAURANT_ID, EMPLOYEE_ID, FROM, TO);
+
+        verify(traceTable).index(TraceEntity.EMPLOYEE_INDEX);
+        assertEquals(Boolean.FALSE, queryOf(employeeIndex).scanIndexForward());
+    }
+
+    @Test
+    void getEmployeeTracesShouldReturnTheTracesOfAllThePages() {
+        indexReturns(TraceEntity.EMPLOYEE_INDEX, employeeIndex,
+                Page.create(List.of(TraceEntityTestBuilder.anInPreparationTraceEntity().withOrderId(2L).build())),
+                Page.create(List.of(TraceEntityTestBuilder.aDeliveredTraceEntity().build())));
+        List<TraceModel> expected = List.of(
+                TraceModelTestBuilder.anInPreparationTrace().withOrderId(2L).build(),
+                TraceModelTestBuilder.aStoredDeliveredTrace().build());
+
+        List<TraceModel> result = traceDynamoDbAdapter.getEmployeeTraces(RESTAURANT_ID, EMPLOYEE_ID, FROM, TO);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getEmployeeTracesShouldReturnAnEmptyListWhenThereAreNoTraces() {
+        indexReturns(TraceEntity.EMPLOYEE_INDEX, employeeIndex, Page.create(List.of()));
+
+        assertTrue(traceDynamoDbAdapter.getEmployeeTraces(RESTAURANT_ID, EMPLOYEE_ID, FROM, TO).isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("sdkExceptions")
+    void getEmployeeTracesShouldThrowGetTraceExceptionWhenDynamoDbFails(SdkException sdkException) {
+        when(traceTable.index(TraceEntity.EMPLOYEE_INDEX)).thenReturn(employeeIndex);
+        when(employeeIndex.query(any(QueryEnhancedRequest.class))).thenThrow(sdkException);
+
+        GetTraceException exception = assertThrows(GetTraceException.class,
+                () -> traceDynamoDbAdapter.getEmployeeTraces(RESTAURANT_ID, EMPLOYEE_ID, FROM, TO));
 
         assertEquals(QUERY_ERROR_MESSAGE, exception.getMessage());
         assertSame(sdkException, exception.getCause());

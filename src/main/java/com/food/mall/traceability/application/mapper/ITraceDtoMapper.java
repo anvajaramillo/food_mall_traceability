@@ -1,11 +1,17 @@
 package com.food.mall.traceability.application.mapper;
 
 import com.food.mall.traceability.application.dto.request.TraceRequestDto;
+import com.food.mall.traceability.application.dto.response.DurationResponseDto;
+import com.food.mall.traceability.application.dto.response.EmployeeAverageResponseDto;
+import com.food.mall.traceability.application.dto.response.OrderDurationResponseDto;
 import com.food.mall.traceability.application.dto.response.TraceResponseDto;
+import com.food.mall.traceability.domain.model.EmployeeAverageModel;
+import com.food.mall.traceability.domain.model.OrderDurationModel;
 import com.food.mall.traceability.domain.model.TraceModel;
 import org.mapstruct.Mapper;
 import org.mapstruct.ReportingPolicy;
 
+import java.time.Duration;
 import java.util.List;
 
 @Mapper(componentModel = "spring",

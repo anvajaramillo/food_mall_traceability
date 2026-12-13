@@ -1,6 +1,8 @@
 package com.food.mall.traceability.infrastructure.input.rest;
 
 import com.food.mall.traceability.application.dto.request.TraceRequestDto;
+import com.food.mall.traceability.application.dto.response.EmployeeAverageResponseDto;
+import com.food.mall.traceability.application.dto.response.OrderDurationResponseDto;
 import com.food.mall.traceability.application.dto.response.TraceResponseDto;
 import com.food.mall.traceability.application.handler.ITraceHandler;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,5 +53,34 @@ public class TraceRestController {
     public ResponseEntity<List<TraceResponseDto>> getClientTraces(
             @PathVariable @Positive(message = "El id del restaurante debe ser mayor a 0") Long restaurantId) {
         return ResponseEntity.ok(traceHandler.getClientTraces(restaurantId));
+    }
+
+    @Operation(summary = "Consultar la duración de los pedidos del restaurante",
+            description = "Devuelve los pedidos del restaurante creados en las últimas 24 horas, del más reciente al "
+                    + "más antiguo, con el tiempo entre su inicio y su paso a LISTO. Los que no han llegado a LISTO o son CANCELADO no tienen duración.")
+    @ApiResponse(responseCode = "200", description = "Pedidos del restaurante (lista vacía si no tiene)")
+    @ApiResponse(responseCode = "400", description = "Id de restaurante inválido")
+    @ApiResponse(responseCode = "403", description = "El usuario no es propietario")
+    @ApiResponse(responseCode = "503", description = "No se pudo consultar DynamoDB")
+    @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/restaurants/{restaurantId}/orders")
+    public ResponseEntity<List<OrderDurationResponseDto>> getOrderDurations(
+            @PathVariable @Positive(message = "El id del restaurante debe ser mayor a 0") Long restaurantId) {
+        return ResponseEntity.ok(traceHandler.getOrderDurations(restaurantId));
+    }
+
+    @Operation(summary = "Consultar el tiempo promedio de un empleado",
+            description = "Devuelve el tiempo promedio (inicio a LISTO) de los pedidos del empleado en el restaurante "
+                    + "que ya pasaron por LISTO, creados en las últimas 24 horas. se excluyen los pedidos cancelados")
+    @ApiResponse(responseCode = "200", description = "Promedio del empleado (sin promedio si ningún pedido llegó a LISTO)")
+    @ApiResponse(responseCode = "400", description = "Id de restaurante o de empleado inválido")
+    @ApiResponse(responseCode = "403", description = "El usuario no es propietario")
+    @ApiResponse(responseCode = "503", description = "No se pudo consultar DynamoDB")
+    @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/restaurants/{restaurantId}/employees/{employeeId}")
+    public ResponseEntity<EmployeeAverageResponseDto> getEmployeeAverage(
+            @PathVariable @Positive(message = "El id del restaurante debe ser mayor a 0") Long restaurantId,
+            @PathVariable @Positive(message = "El id del empleado debe ser mayor a 0") Long employeeId) {
+        return ResponseEntity.ok(traceHandler.getEmployeeAverage(restaurantId, employeeId));
     }
 }

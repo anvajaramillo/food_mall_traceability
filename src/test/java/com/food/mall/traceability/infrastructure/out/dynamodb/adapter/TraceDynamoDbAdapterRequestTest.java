@@ -4,6 +4,7 @@ import com.food.mall.traceability.domain.model.StatusChangeModel;
 import com.food.mall.traceability.domain.model.TraceModel;
 import com.food.mall.traceability.domain.model.builder.StatusChangeModelTestBuilder;
 import com.food.mall.traceability.domain.model.builder.TraceModelTestBuilder;
+import com.food.mall.traceability.domain.usecase.TraceUseCase;
 import com.food.mall.traceability.infrastructure.out.dynamodb.customextension.HistoryAppendExtension;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.TraceEntity;
 import com.food.mall.traceability.infrastructure.out.dynamodb.entity.builder.StatusChangeEntityTestBuilder;
@@ -22,9 +23,13 @@ import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
+import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse;
 
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +47,14 @@ import static org.mockito.Mockito.when;
 class TraceDynamoDbAdapterRequestTest {
 
     private static final String TABLE_NAME = "food_mall_traces";
+    private static final Long RESTAURANT_ID = 3L;
+    private static final Long CLIENT_ID = 12L;
+    private static final Long EMPLOYEE_ID = 7L;
+    private static final ZonedDateTime TO = StatusChangeModelTestBuilder.DATE_TIME;
+    private static final ZonedDateTime FROM = TO.minusHours(24);
+    // TO and FROM with the text format stored in DynamoDB
+    private static final String TO_TEXT = StatusChangeEntityTestBuilder.DATE_TIME;
+    private static final String FROM_TEXT = "2026-12-10T15:00:15.123456000-05:00[America/Bogota]";
 
     @Mock
     private DynamoDbClient dynamoDbClient;
@@ -157,13 +170,118 @@ class TraceDynamoDbAdapterRequestTest {
 
     @Test
     void saveTraceShouldSetEmployeeAndEndAtWhenTheyArrive() {
-        StatusChangeModel deliveredChange = StatusChangeModelTestBuilder.aStatusChange().withStatus("DELIVERED").build();
+        // food_mall_square only sends endAt on READY
+        StatusChangeModel readyChange = StatusChangeModelTestBuilder.aStatusChange()
+                .withStatus(TraceUseCase.READY_STATUS).build();
 
         TraceEntity expected = TraceEntityTestBuilder.aDeliveredTraceEntity().build();
 
-        UpdateItemRequest request = saveAndCapture(TraceModelTestBuilder.aDeliveredTrace().build(), deliveredChange);
+        UpdateItemRequest request = saveAndCapture(TraceModelTestBuilder.aReadyTrace().build(), readyChange);
 
         assertEquals(number(expected.getEmployeeId()), valueOf(request, "employeeId"));
         assertEquals(AttributeValue.fromS(expected.getEndAt()), valueOf(request, "endAt"));
+    }
+
+    @Test
+    void saveTraceShouldKeepTheFirstEndAtWithIfNotExists() {
+        // if READY arrives again (e.g. a retry) the first endAt must be kept
+        StatusChangeModel readyChange = StatusChangeModelTestBuilder.aStatusChange()
+                .withStatus(TraceUseCase.READY_STATUS).build();
+
+        UpdateItemRequest request = saveAndCapture(TraceModelTestBuilder.aReadyTrace().build(), readyChange);
+
+        String endAt = nameOf(request, "endAt");
+        assertTrue(request.updateExpression().contains(endAt + " = if_not_exists(" + endAt + ", "));
+    }
+
+    // ---------- queries ----------
+
+    // Prepares the low-level client to answer a query with no items
+    private void queryReturnsNothing() {
+        // the enhanced client pages with queryPaginator, which calls query() for each page
+        when(dynamoDbClient.queryPaginator(any(QueryRequest.class))).thenCallRealMethod();
+        when(dynamoDbClient.query(any(QueryRequest.class))).thenReturn(QueryResponse.builder().items(List.of()).build());
+    }
+
+    // Query sent to DynamoDB
+    private QueryRequest capturedQuery() {
+        ArgumentCaptor<QueryRequest> queryCaptor = ArgumentCaptor.forClass(QueryRequest.class);
+        verify(dynamoDbClient).query(queryCaptor.capture());
+        return queryCaptor.getValue();
+    }
+
+    // Placeholder (#name) that the query uses for an attribute
+    private static String queryNameOf(QueryRequest request, String attribute) {
+        return request.expressionAttributeNames().entrySet().stream()
+                .filter(entry -> entry.getValue().equals(attribute))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("The query does not use " + attribute));
+    }
+
+    @Test
+    void getClientTracesShouldQueryTheClientIndexByRestaurantClientAndWindow() {
+        queryReturnsNothing();
+
+        traceDynamoDbAdapter.getClientTraces(RESTAURANT_ID, CLIENT_ID, FROM, TO);
+
+        QueryRequest request = capturedQuery();
+        assertEquals(TABLE_NAME, request.tableName());
+        assertEquals(TraceEntity.CLIENT_INDEX, request.indexName());
+        assertFalse(request.scanIndexForward());
+        // multi-attribute key: equals on restaurantId and clientId, range only on the last attribute (initAt)
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "restaurantId") + " = "));
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "clientId") + " = "));
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "initAt") + " BETWEEN "));
+        assertTrue(request.expressionAttributeValues().containsValue(number(RESTAURANT_ID)));
+        assertTrue(request.expressionAttributeValues().containsValue(number(CLIENT_ID)));
+    }
+
+    @Test
+    void getRestaurantTracesShouldQueryTheRestaurantIndexByRestaurantAndWindow() {
+        queryReturnsNothing();
+
+        traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID, FROM, TO);
+
+        QueryRequest request = capturedQuery();
+        assertEquals(TABLE_NAME, request.tableName());
+        assertEquals(TraceEntity.RESTAURANT_INDEX, request.indexName());
+        assertFalse(request.scanIndexForward());
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "restaurantId") + " = "));
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "initAt") + " BETWEEN "));
+        // restaurant-index has a single sort key: neither the client nor the employee are part of the query
+        assertFalse(request.expressionAttributeNames().containsValue("clientId"));
+        assertFalse(request.expressionAttributeNames().containsValue("employeeId"));
+        assertTrue(request.expressionAttributeValues().containsValue(number(RESTAURANT_ID)));
+    }
+
+    @Test
+    void getEmployeeTracesShouldQueryTheEmployeeIndexByRestaurantEmployeeAndWindow() {
+        queryReturnsNothing();
+
+        traceDynamoDbAdapter.getEmployeeTraces(RESTAURANT_ID, EMPLOYEE_ID, FROM, TO);
+
+        QueryRequest request = capturedQuery();
+        assertEquals(TABLE_NAME, request.tableName());
+        assertEquals(TraceEntity.EMPLOYEE_INDEX, request.indexName());
+        assertFalse(request.scanIndexForward());
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "restaurantId") + " = "));
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "employeeId") + " = "));
+        assertTrue(request.keyConditionExpression().contains(queryNameOf(request, "initAt") + " BETWEEN "));
+        assertTrue(request.expressionAttributeValues().containsValue(number(RESTAURANT_ID)));
+        assertTrue(request.expressionAttributeValues().containsValue(number(EMPLOYEE_ID)));
+    }
+
+    @Test
+    void queriesShouldSendTheWindowWithTheStoredDateFormat() {
+        queryReturnsNothing();
+
+        // the window arrives in UTC: it is sent with the Bogota text, like the stored initAt
+        traceDynamoDbAdapter.getRestaurantTraces(RESTAURANT_ID,
+                FROM.withZoneSameInstant(ZoneOffset.UTC), TO.withZoneSameInstant(ZoneOffset.UTC));
+
+        Map<String, AttributeValue> values = capturedQuery().expressionAttributeValues();
+        assertTrue(values.containsValue(AttributeValue.fromS(FROM_TEXT)));
+        assertTrue(values.containsValue(AttributeValue.fromS(TO_TEXT)));
     }
 }

@@ -11,4 +11,8 @@ public interface ITracePersistencePort {
     void saveTrace(TraceModel trace, StatusChangeModel statusChange);
 
     List<TraceModel> getClientTraces(Long restaurantId, Long clientId, ZonedDateTime from, ZonedDateTime to);
+
+    List<TraceModel> getRestaurantTraces(Long restaurantId, ZonedDateTime from, ZonedDateTime to);
+
+    List<TraceModel> getEmployeeTraces(Long restaurantId, Long employeeId, ZonedDateTime from, ZonedDateTime to);
 }

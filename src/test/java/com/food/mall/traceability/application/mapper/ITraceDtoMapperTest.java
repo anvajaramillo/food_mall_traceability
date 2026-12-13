@@ -31,7 +31,7 @@ class ITraceDtoMapperTest {
 
     @Test
     void toModelShouldMapTheEmployeeAndEndAtWhenTheOrderIsDelivered() {
-        TraceModel expected = TraceModelTestBuilder.aDeliveredTrace().withHistory(null).build();
+        TraceModel expected = TraceModelTestBuilder.aStoredDeliveredTrace().withHistory(null).build();
 
         TraceModel result = mapper.toModel(TraceRequestDtoTestBuilder.aDeliveredRequest().build());
 
@@ -57,7 +57,7 @@ class ITraceDtoMapperTest {
         TraceResponseDto expected = TraceResponseDtoTestBuilder.aDeliveredTraceResponse().build();
 
         // restaurantId, clientId, ownerId and employeeId are not part of the response
-        TraceResponseDto result = mapper.toResponse(TraceModelTestBuilder.aDeliveredTrace().build());
+        TraceResponseDto result = mapper.toResponse(TraceModelTestBuilder.aStoredDeliveredTrace().build());
 
         assertThat(result).usingRecursiveComparison().isEqualTo(expected);
     }

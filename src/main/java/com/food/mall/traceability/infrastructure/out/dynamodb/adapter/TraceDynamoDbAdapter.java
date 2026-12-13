@@ -54,19 +54,37 @@ public class TraceDynamoDbAdapter implements ITracePersistencePort {
     @Override
     public List<TraceModel> getClientTraces(Long restaurantId, Long clientId, ZonedDateTime from, ZonedDateTime to) {
         // client-index: restaurantId = :restaurantId AND clientId = :clientId AND initAt BETWEEN :from AND :to
-        // (with multi-attribute keys every sort attribute but the last one must be compared with equals)
-        QueryConditional clientOrdersInWindow = QueryConditional.sortBetween(
-                windowKey(restaurantId, clientId, from),
-                windowKey(restaurantId, clientId, to));
+        return queryWindow(TraceEntity.CLIENT_INDEX, restaurantId, clientId, from, to);
+    }
 
+    @Override
+    public List<TraceModel> getRestaurantTraces(Long restaurantId, ZonedDateTime from, ZonedDateTime to) {
+        // restaurant-index: restaurantId = :restaurantId AND initAt BETWEEN :from AND :to
+        return queryWindow(TraceEntity.RESTAURANT_INDEX, restaurantId, null, from, to);
+    }
+
+    @Override
+    public List<TraceModel> getEmployeeTraces(Long restaurantId, Long employeeId, ZonedDateTime from,
+                                              ZonedDateTime to) {
+        // employee-index: restaurantId = :restaurantId AND employeeId = :employeeId AND initAt BETWEEN :from AND :to
+        // (sparse index: orders without employee are not in it)
+        return queryWindow(TraceEntity.EMPLOYEE_INDEX, restaurantId, employeeId, from, to);
+    }
+
+    // queries an index by restaurant (+ client or employee when given) with initAt in the window, newest first
+    // (with multi-attribute keys every sort attribute but the last one must be compared with equals)
+    private List<TraceModel> queryWindow(String indexName, Long restaurantId, Long secondKey,
+                                         ZonedDateTime from, ZonedDateTime to) {
         QueryEnhancedRequest request = QueryEnhancedRequest.builder()
-                .queryConditional(clientOrdersInWindow)
+                .queryConditional(QueryConditional.sortBetween(
+                        windowKey(restaurantId, secondKey, from),
+                        windowKey(restaurantId, secondKey, to)))
                 // newest orders first
                 .scanIndexForward(false)
                 .build();
         try {
-            // the index returns pages of up to 1 MB; items() goes through all of them
-            List<TraceEntity> entities = traceTable.index(TraceEntity.CLIENT_INDEX).query(request).stream()
+            // the index returns pages of up to 1 MB; the stream goes through all of them
+            List<TraceEntity> entities = traceTable.index(indexName).query(request).stream()
                     .flatMap(page -> page.items().stream())
                     .toList();
             return traceEntityMapper.toModelList(entities);
@@ -75,12 +93,12 @@ public class TraceDynamoDbAdapter implements ITracePersistencePort {
         }
     }
 
-    // key of one edge of the window: same restaurant and client, date with the stored text format
-    private Key windowKey(Long restaurantId, Long clientId, ZonedDateTime date) {
-        return Key.builder()
-                .partitionValue(restaurantId)
-                .addSortValue(clientId)
-                .addSortValue(traceEntityMapper.toText(date))
-                .build();
+    // key of one edge of the window: same restaurant (and client or employee), date with the stored text format
+    private Key windowKey(Long restaurantId, Long secondKey, ZonedDateTime date) {
+        Key.Builder key = Key.builder().partitionValue(restaurantId);
+        if (secondKey != null) {
+            key.addSortValue(secondKey);
+        }
+        return key.addSortValue(traceEntityMapper.toText(date)).build();
     }
 }

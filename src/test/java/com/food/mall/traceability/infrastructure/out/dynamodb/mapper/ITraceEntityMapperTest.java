@@ -43,7 +43,7 @@ class ITraceEntityMapperTest {
     void toEntityShouldMapEmployeeAndEndAtWhenTheyArrive() {
         TraceEntity expected = TraceEntityTestBuilder.aDeliveredTraceEntity().withHistory(null).build();
 
-        TraceEntity result = traceEntityMapper.toEntity(TraceModelTestBuilder.aDeliveredTrace().build());
+        TraceEntity result = traceEntityMapper.toEntity(TraceModelTestBuilder.aStoredDeliveredTrace().build());
 
         assertThat(result).usingRecursiveComparison().isEqualTo(expected);
     }
@@ -119,7 +119,7 @@ class ITraceEntityMapperTest {
 
     @Test
     void toModelShouldMapTheEndAtWhenTheOrderIsDelivered() {
-        TraceModel expected = TraceModelTestBuilder.aDeliveredTrace().build();
+        TraceModel expected = TraceModelTestBuilder.aStoredDeliveredTrace().build();
 
         TraceModel result = traceEntityMapper.toModel(TraceEntityTestBuilder.aDeliveredTraceEntity().build());
 
