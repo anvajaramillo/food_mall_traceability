@@ -7,7 +7,6 @@ import com.food.mall.traceability.domain.usecase.TraceUseCase;
 
 import java.time.ZonedDateTime;
 
-// same values as OrderDurationModelTestBuilder: 40 minutes -> {"minutes": 40, "seconds": 0}
 public class OrderDurationResponseDtoTestBuilder {
 
     private Long orderId = 1L;
