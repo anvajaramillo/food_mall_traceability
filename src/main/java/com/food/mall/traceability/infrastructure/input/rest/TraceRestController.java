@@ -83,4 +83,18 @@ public class TraceRestController {
             @PathVariable @Positive(message = "El id del empleado debe ser mayor a 0") Long employeeId) {
         return ResponseEntity.ok(traceHandler.getEmployeeAverage(restaurantId, employeeId));
     }
+
+    @Operation(summary = "Consultar el tiempo promedio de un empleado",
+            description = "Devuelve el tiempo promedio (inicio a LISTO) de los pedidos del empleado en el restaurante "
+                    + "que ya pasaron por LISTO, creados en las últimas 24 horas. se excluyen los pedidos cancelados")
+    @ApiResponse(responseCode = "200", description = "Promedio del empleado (sin promedio si ningún pedido llegó a LISTO)")
+    @ApiResponse(responseCode = "400", description = "Id de restaurante o de empleado inválido")
+    @ApiResponse(responseCode = "403", description = "El usuario no es propietario")
+    @ApiResponse(responseCode = "503", description = "No se pudo consultar DynamoDB")
+    @PreAuthorize("hasRole('OWNER')")
+    @GetMapping("/restaurants/{restaurantId}/employees")
+    public ResponseEntity<List<EmployeeAverageResponseDto>> getEmployeeAverageRanking(
+            @PathVariable @Positive(message = "El id del restaurante debe ser mayor a 0") Long restaurantId) {
+        return ResponseEntity.ok(traceHandler.getEmployeeRankingAverage(restaurantId));
+    }
 }

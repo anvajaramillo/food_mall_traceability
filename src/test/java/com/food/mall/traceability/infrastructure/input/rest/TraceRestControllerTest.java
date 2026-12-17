@@ -65,6 +65,7 @@ class TraceRestControllerTest {
     private static final Long EMPLOYEE_ID = 7L;
     private static final String ORDER_DURATIONS_URL = "/api/v1/traces/restaurants/{restaurantId}/orders";
     private static final String EMPLOYEE_AVERAGE_URL = "/api/v1/traces/restaurants/{restaurantId}/employees/{employeeId}";
+    private static final String EMPLOYEE_RANKING_URL = "/api/v1/traces/restaurants/{restaurantId}/employees";
     private static final String INVALID_EMPLOYEE_ID_MESSAGE = "El parámetro 'employeeId' tiene un formato inválido";
     private static final String FORBIDDEN_MESSAGE = "No tienes permisos para realizar esta acción";
     private static final String QUERY_ERROR_MESSAGE = "No se pudo consultar la trazabilidad de los pedidos";
@@ -608,6 +609,100 @@ class TraceRestControllerTest {
                     .thenThrow(new GetTraceException(QUERY_ERROR_MESSAGE, new RuntimeException("aws")));
 
             getEmployeeAverage(String.valueOf(RESTAURANT_ID), String.valueOf(EMPLOYEE_ID))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.message").value(QUERY_ERROR_MESSAGE));
+        }
+    }
+
+    // ---------- GET /restaurants/{restaurantId}/employees ----------
+
+    @Nested
+    // every test of this endpoint runs as the owner with id OWNER_ID
+    @WithMockUser(username = OWNER_ID, roles = OWNER_ROLE)
+    class GetEmployeeRankingAverage {
+
+        private ResultActions getEmployeeRanking(String restaurantId) throws Exception {
+            return mockMvc.perform(get(EMPLOYEE_RANKING_URL, restaurantId));
+        }
+
+        @Test
+        void getEmployeeRankingAverageShouldReturn200WithTheEmployeesInTheOrderOfTheHandler() throws Exception {
+            when(traceHandler.getEmployeeRankingAverage(RESTAURANT_ID)).thenReturn(List.of(
+                    EmployeeAverageResponseDtoTestBuilder.anEmployeeAverageResponse().build(),
+                    EmployeeAverageResponseDtoTestBuilder.anEmployeeWithoutAverageResponse().withEmployeeId(8L).build()));
+
+            getEmployeeRanking(String.valueOf(RESTAURANT_ID))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(2))
+                    .andExpect(jsonPath("$[0].employeeId").value(EMPLOYEE_ID))
+                    .andExpect(jsonPath("$[0].finishedOrders").value(1))
+                    .andExpect(jsonPath("$[0].averageDuration.minutes").value(40))
+                    .andExpect(jsonPath("$[0].averageDuration.seconds").value(0))
+                    .andExpect(jsonPath("$[1].employeeId").value(8))
+                    .andExpect(jsonPath("$[1].finishedOrders").value(0))
+                    .andExpect(jsonPath("$[1].averageDuration").value(nullValue()));
+
+            verify(traceHandler).getEmployeeRankingAverage(RESTAURANT_ID);
+        }
+
+        @Test
+        void getEmployeeRankingAverageShouldReturn200WithAnEmptyListWhenThereAreNoEmployees() throws Exception {
+            when(traceHandler.getEmployeeRankingAverage(RESTAURANT_ID)).thenReturn(List.of());
+
+            getEmployeeRanking(String.valueOf(RESTAURANT_ID))
+                    .andExpect(status().isOk())
+                    .andExpect(content().json("[]"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"0", "-1"})
+        void getEmployeeRankingAverageShouldReturn400WhenTheRestaurantIdIsNotPositive(String restaurantId)
+                throws Exception {
+            getEmployeeRanking(restaurantId)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(VALIDATION_ERROR_MESSAGE))
+                    .andExpect(jsonPath("$.errors.restaurantId").value(RESTAURANT_ID_POSITIVE_MESSAGE));
+
+            verify(traceHandler, never()).getEmployeeRankingAverage(any());
+        }
+
+        @Test
+        void getEmployeeRankingAverageShouldReturn400WhenTheRestaurantIdIsNotANumber() throws Exception {
+            getEmployeeRanking("abc")
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(INVALID_RESTAURANT_ID_MESSAGE));
+
+            verify(traceHandler, never()).getEmployeeRankingAverage(any());
+        }
+
+        @Test
+        @WithAnonymousUser
+        void getEmployeeRankingAverageShouldReturn401WithoutToken() throws Exception {
+            mockMvc.perform(get(EMPLOYEE_RANKING_URL, RESTAURANT_ID))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message").value(UNAUTHORIZED_MESSAGE));
+
+            verify(traceHandler, never()).getEmployeeRankingAverage(any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"CLIENT", "EMPLOYEE", "ADMINISTRATOR"})
+        void getEmployeeRankingAverageShouldReturn403WhenTheUserIsNotAnOwner(String role) throws Exception {
+            // the role changes on each run, so this request replaces the user of @WithMockUser
+            mockMvc.perform(get(EMPLOYEE_RANKING_URL, RESTAURANT_ID).with(user(OWNER_ID).roles(role)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.status").value(403))
+                    .andExpect(jsonPath("$.message").value(FORBIDDEN_MESSAGE));
+
+            verify(traceHandler, never()).getEmployeeRankingAverage(any());
+        }
+
+        @Test
+        void getEmployeeRankingAverageShouldReturn503WhenDynamoDbFails() throws Exception {
+            when(traceHandler.getEmployeeRankingAverage(RESTAURANT_ID))
+                    .thenThrow(new GetTraceException(QUERY_ERROR_MESSAGE, new RuntimeException("aws")));
+
+            getEmployeeRanking(String.valueOf(RESTAURANT_ID))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.message").value(QUERY_ERROR_MESSAGE));
         }

@@ -42,4 +42,9 @@ public class TraceHandler implements ITraceHandler {
     public EmployeeAverageResponseDto getEmployeeAverage(Long restaurantId, Long employeeId) {
         return employeeAverageDtoMapper.toResponse(traceService.getEmployeeAverage(restaurantId, employeeId));
     }
+
+    @Override
+    public List<EmployeeAverageResponseDto> getEmployeeRankingAverage(Long restaurantId) {
+        return employeeAverageDtoMapper.toResponseList(traceService.getEmployeeRankingAverage(restaurantId));
+    }
 }

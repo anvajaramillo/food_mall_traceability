@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -56,4 +57,28 @@ class IEmployeeAverageDtoMapperTest {
     void toResponseShouldReturnNullWhenTheModelIsNull() {
         assertNull(mapper.toResponse(null));
     }
+
+    @Test
+    void toResponseListShouldMapEveryEmployeeKeepingTheOrder() {
+        List<EmployeeAverageResponseDto> expected = List.of(
+                EmployeeAverageResponseDtoTestBuilder.anEmployeeAverageResponse().build(),
+                EmployeeAverageResponseDtoTestBuilder.anEmployeeWithoutAverageResponse().withEmployeeId(8L).build());
+
+        List<EmployeeAverageResponseDto> result = mapper.toResponseList(List.of(
+                EmployeeAverageModelTestBuilder.anEmployeeAverage().build(),
+                EmployeeAverageModelTestBuilder.anEmployeeWithoutAverage().withEmployeeId(8L).build()));
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void toResponseListShouldReturnAnEmptyListWhenThereAreNoEmployees() {
+        assertThat(mapper.toResponseList(List.of())).isEmpty();
+    }
+
+    @Test
+    void toResponseListShouldReturnNullWhenTheListIsNull() {
+        assertNull(mapper.toResponseList(null));
+    }
 }
+ 

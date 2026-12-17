@@ -15,4 +15,6 @@ public interface ITraceServicePort {
     List<OrderDurationModel> getOrderDurations(Long restaurantId);
 
     EmployeeAverageModel getEmployeeAverage(Long restaurantId, Long employeeId);
+
+    List<EmployeeAverageModel> getEmployeeRankingAverage(Long restaurantId);
 }

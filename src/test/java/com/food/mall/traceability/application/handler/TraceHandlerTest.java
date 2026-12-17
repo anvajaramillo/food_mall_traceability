@@ -206,4 +206,39 @@ class TraceHandlerTest {
 
         assertSame(getError, thrown);
     }
+
+    // ---------- getEmployeeRankingAverage ----------
+
+    @Test
+    void getEmployeeRankingAverageShouldReturnTheRankingOfTheServiceAsResponses() {
+        when(traceService.getEmployeeRankingAverage(RESTAURANT_ID)).thenReturn(List.of(
+                EmployeeAverageModelTestBuilder.anEmployeeAverage().build(),
+                EmployeeAverageModelTestBuilder.anEmployeeWithoutAverage().withEmployeeId(8L).build()));
+        // same order as the service
+        List<EmployeeAverageResponseDto> expected = List.of(
+                EmployeeAverageResponseDtoTestBuilder.anEmployeeAverageResponse().build(),
+                EmployeeAverageResponseDtoTestBuilder.anEmployeeWithoutAverageResponse().withEmployeeId(8L).build());
+
+        List<EmployeeAverageResponseDto> result = traceHandler.getEmployeeRankingAverage(RESTAURANT_ID);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldReturnAnEmptyListWhenThereAreNoEmployees() {
+        when(traceService.getEmployeeRankingAverage(RESTAURANT_ID)).thenReturn(List.of());
+
+        assertTrue(traceHandler.getEmployeeRankingAverage(RESTAURANT_ID).isEmpty());
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldPropagateTheExceptionOfTheService() {
+        RuntimeException getError = new RuntimeException();
+        when(traceService.getEmployeeRankingAverage(anyLong())).thenThrow(getError);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class,
+                () -> traceHandler.getEmployeeRankingAverage(RESTAURANT_ID));
+
+        assertSame(getError, thrown);
+    }
 }

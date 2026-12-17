@@ -33,7 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +43,7 @@ import static org.mockito.Mockito.when;
 class TraceUseCaseTest {
 
     private static final Long RESTAURANT_ID = 3L;
+    private static final Long OTHER_EMPLOYEE_ID = 8L;
     private static final Long CLIENT_ID = 12L;
     private static final Long EMPLOYEE_ID = EmployeeAverageModelTestBuilder.EMPLOYEE_ID;
     private static final String DELIVERED = "DELIVERED";
@@ -369,6 +372,111 @@ class TraceUseCaseTest {
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> traceUseCase.getEmployeeAverage(RESTAURANT_ID, EMPLOYEE_ID));
+
+        assertSame(persistenceError, exception);
+    }
+
+    // ---------- getEmployeeRankingAverage ----------
+
+    // Ready trace of the given employee that took the given time
+    private static TraceModel readyTraceOf(Long employeeId, Duration duration) {
+        return TraceModelTestBuilder.aReadyTrace()
+                .withEmployeeId(employeeId)
+                .withEndAt(TraceModelTestBuilder.INIT_AT.plus(duration))
+                .build();
+    }
+
+    // Persistence returns the given traces for the employee of the restaurant
+    private void employeeHas(Long employeeId, TraceModel... traces) {
+        when(tracePersistence.getEmployeeTraces(eq(RESTAURANT_ID), eq(employeeId), any(ZonedDateTime.class),
+                any(ZonedDateTime.class))).thenReturn(List.of(traces));
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldPutTheFastestEmployeeFirst() {
+        TraceModel employeeOrder = readyTraceOf(EMPLOYEE_ID, Duration.ofMinutes(40));
+        TraceModel otherEmployeeOrder = readyTraceOf(OTHER_EMPLOYEE_ID, Duration.ofMinutes(30));
+        restaurantHas(employeeOrder, otherEmployeeOrder);
+        employeeHas(EMPLOYEE_ID, employeeOrder);
+        employeeHas(OTHER_EMPLOYEE_ID, otherEmployeeOrder);
+        List<EmployeeAverageModel> expected = List.of(
+                EmployeeAverageModelTestBuilder.anEmployeeAverage()
+                        .withEmployeeId(OTHER_EMPLOYEE_ID)
+                        .withAverageDuration(Duration.ofMinutes(30))
+                        .build(),
+                EmployeeAverageModelTestBuilder.anEmployeeAverage().build());
+
+        List<EmployeeAverageModel> result = traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldOnlyCountTheOrdersThatWentThroughReadyAndHaveEndAt() {
+        TraceModel restaurantOrder = TraceModelTestBuilder.aReadyTrace().build();
+        restaurantHas(restaurantOrder);
+        employeeHas(EMPLOYEE_ID,
+                traceWith(2L, StatusChangeModelTestBuilder.STATUS, CANCELLED),
+                TraceModelTestBuilder.aReadyTrace().withOrderId(3L).withEndAt(null).build(),
+                // only this one counts
+                restaurantOrder);
+        List<EmployeeAverageModel> expected = List.of(EmployeeAverageModelTestBuilder.anEmployeeAverage().build());
+
+        List<EmployeeAverageModel> result = traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldLeaveOutTheOrdersWithoutEmployee() {
+        // PENDING orders were not taken by a chef yet
+        TraceModel employeeOrder = readyTraceOf(EMPLOYEE_ID, Duration.ofMinutes(40));
+        restaurantHas(TraceModelTestBuilder.aTrace().withOrderId(2L).build(), employeeOrder);
+        employeeHas(EMPLOYEE_ID, employeeOrder);
+        List<EmployeeAverageModel> expected = List.of(EmployeeAverageModelTestBuilder.anEmployeeAverage().build());
+
+        List<EmployeeAverageModel> result = traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID);
+
+        assertThat(result).usingRecursiveComparison().isEqualTo(expected);
+        verify(tracePersistence, never()).getEmployeeTraces(any(), isNull(), any(), any());
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldReturnAnEmptyListWhenNoOrderHasEmployee() {
+        restaurantHas(TraceModelTestBuilder.aTrace().build());
+
+        assertTrue(traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID).isEmpty());
+        verify(tracePersistence, never()).getEmployeeTraces(any(), any(), any(), any());
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldReturnAnEmptyListWhenTheRestaurantHasNoOrders() {
+        restaurantHas();
+
+        assertTrue(traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID).isEmpty());
+        verify(tracePersistence, never()).getEmployeeTraces(any(), any(), any(), any());
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldPropagateTheErrorWhenTheRestaurantGetFails() {
+        RuntimeException persistenceError = new RuntimeException("No se pudo consultar la trazabilidad de los pedidos");
+        when(dateUtil.now()).thenReturn(NOW);
+        when(tracePersistence.getRestaurantTraces(any(), any(), any())).thenThrow(persistenceError);
+
+        RuntimeException exception = assertThrows(RuntimeException.class,
+                () -> traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID));
+
+        assertSame(persistenceError, exception);
+    }
+
+    @Test
+    void getEmployeeRankingAverageShouldPropagateTheErrorWhenTheEmployeeGetFails() {
+        RuntimeException persistenceError = new RuntimeException("No se pudo consultar la trazabilidad de los pedidos");
+        restaurantHas(TraceModelTestBuilder.aReadyTrace().build());
+        when(tracePersistence.getEmployeeTraces(any(), any(), any(), any())).thenThrow(persistenceError);
+
+        RuntimeException exception = assertThrows(RuntimeException.class,
+                () -> traceUseCase.getEmployeeRankingAverage(RESTAURANT_ID));
 
         assertSame(persistenceError, exception);
     }

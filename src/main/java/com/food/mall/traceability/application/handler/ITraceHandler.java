@@ -16,4 +16,6 @@ public interface ITraceHandler {
     List<OrderDurationResponseDto> getOrderDurations(Long restaurantId);
 
     EmployeeAverageResponseDto getEmployeeAverage(Long restaurantId, Long employeeId);
+
+    List<EmployeeAverageResponseDto> getEmployeeRankingAverage(Long restaurantId);
 }

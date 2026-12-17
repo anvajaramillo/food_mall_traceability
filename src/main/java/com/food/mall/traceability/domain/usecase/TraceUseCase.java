@@ -12,6 +12,7 @@ import com.food.mall.traceability.domain.spi.security.IAuthenticatedUserPort;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
@@ -69,6 +70,17 @@ public class TraceUseCase implements ITraceServicePort {
                 .filter(Objects::nonNull)
                 .toList();
         return new EmployeeAverageModel(employeeId, durations.size(), average(durations));
+    }
+
+    @Override
+    public List<EmployeeAverageModel> getEmployeeRankingAverage(Long restaurantId) {
+        ZonedDateTime now = dateUtil.now();
+        List<TraceModel> restaurantTraces = tracePersistence.getRestaurantTraces(restaurantId, now.minus(QUERY_WINDOW), now);
+        return restaurantTraces.stream()
+                .filter(traceModel -> traceModel.getEmployeeId() != null)
+                .map(trace -> getEmployeeAverage(trace.getRestaurantId(), trace.getEmployeeId()))
+                .sorted(Comparator.comparing(EmployeeAverageModel::getAverageDuration))
+                .toList();
     }
 
     // average in whole seconds; null when there is nothing to average
